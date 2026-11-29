@@ -1,0 +1,39 @@
+name: Close duplicate issues
+
+on:
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  close-duplicates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep latest tracking issue + its linked bugs, close the rest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Latest tracking issue
+          TRACK=$(gh issue list --repo "$REPO" --label tracking --state open \
+                  --json number --jq 'max_by(.number).number')
+          echo "Keeping tracking issue #$TRACK"
+
+          # Issue numbers linked in its body
+          KEEP=$(gh issue view "$TRACK" --repo "$REPO" --json body --jq .body \
+                 | grep -oE '/issues/[0-9]+' | grep -oE '[0-9]+' | sort -u)
+          KEEP="$KEEP $TRACK"
+          echo "Keeping: $(echo $KEEP | tr '\n' ' ')"
+
+          # Close every other open issue
+          for n in $(gh issue list --repo "$REPO" --state open --limit 500 \
+                     --json number --jq '.[].number'); do
+            if ! echo " $(echo $KEEP | tr '\n' ' ') " | grep -q " $n "; then
+              echo "Closing duplicate #$n"
+              gh issue close "$n" --repo "$REPO" --reason "not planned" \
+                 --comment "Duplicate — created by a repeated script run. See #$TRACK."
+            fi
+          done
+          echo "Open issues now: $(gh issue list --repo "$REPO" --state open --limit 500 --json number --jq length)"
